@@ -1,3 +1,4 @@
+
 package com.indidevs.virtumic.media3
 
 import android.content.Context
@@ -18,8 +19,8 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import java.nio.ByteBuffer
 
 /**
- * An [AudioProcessor] that discards all incoming PCM audio bytes when active,
- * allowing ExoPlayer's playback clock to run without outputting sound to physical speakers.
+ * Discards PCM audio when active, allowing the playback clock
+ * to continue without outputting audio to physical speakers.
  */
 @OptIn(UnstableApi::class)
 class DiscardingAudioProcessor(
@@ -32,10 +33,12 @@ class DiscardingAudioProcessor(
         inputAudioFormat: AudioProcessor.AudioFormat
     ): AudioProcessor.AudioFormat {
         val discard = shouldDiscardProvider()
+
         Log.d(
             "DiscardingProcessor",
-            "Configured DiscardingAudioProcessor: active=$discard, format=$inputAudioFormat"
+            "Configured: active=$discard, format=$inputAudioFormat"
         )
+
         return inputAudioFormat
     }
 
@@ -45,40 +48,60 @@ class DiscardingAudioProcessor(
 }
 
 /**
- * An [AudioProcessor] that dynamically configures [ChannelMixingAudioProcessor]
- * with the appropriate [ChannelMixingMatrix] for channel remapping (e.g., Stereo <-> Mono).
+ * Dynamically configures channel mixing.
  */
 @OptIn(UnstableApi::class)
 class DynamicChannelMixingAudioProcessor(
     private val targetChannelCountProvider: () -> Int?,
-    private val mixer: ChannelMixingAudioProcessor = ChannelMixingAudioProcessor()
+    private val mixer: ChannelMixingAudioProcessor =
+        ChannelMixingAudioProcessor()
 ) : AudioProcessor by mixer {
 
     override fun configure(
         inputAudioFormat: AudioProcessor.AudioFormat
     ): AudioProcessor.AudioFormat {
-        val targetChannels = targetChannelCountProvider() ?: inputAudioFormat.channelCount
+
+        val targetChannels =
+            targetChannelCountProvider()
+                ?: inputAudioFormat.channelCount
+
         val inputChannels = inputAudioFormat.channelCount
 
         val matrix = when {
             inputChannels == 1 && targetChannels == 1 -> {
-                ChannelMixingMatrix(1, 1, floatArrayOf(1.0f))
+                ChannelMixingMatrix(
+                    1, 1, floatArrayOf(1.0f)
+                )
             }
+
             inputChannels == 2 && targetChannels == 2 -> {
-                ChannelMixingMatrix(2, 2, floatArrayOf(1.0f, 0.0f, 0.0f, 1.0f))
+                ChannelMixingMatrix(
+                    2, 2,
+                    floatArrayOf(1.0f, 0.0f, 0.0f, 1.0f)
+                )
             }
+
             inputChannels == 1 && targetChannels == 2 -> {
-                // Mono to Stereo: L = Mono, R = Mono
-                ChannelMixingMatrix(1, 2, floatArrayOf(1.0f, 1.0f))
+                ChannelMixingMatrix(
+                    1, 2, floatArrayOf(1.0f, 1.0f)
+                )
             }
+
             inputChannels == 2 && targetChannels == 1 -> {
-                // Stereo to Mono: Mono = 0.5*L + 0.5*R
-                ChannelMixingMatrix(2, 1, floatArrayOf(0.5f, 0.5f))
+                ChannelMixingMatrix(
+                    2, 1, floatArrayOf(0.5f, 0.5f)
+                )
             }
+
             else -> {
-                ChannelMixingMatrix(inputChannels, targetChannels, floatArrayOf(1.0f))
+                ChannelMixingMatrix(
+                    inputChannels,
+                    targetChannels,
+                    floatArrayOf(1.0f)
+                )
             }
         }
+
         mixer.putChannelMixingMatrix(matrix)
 
         return mixer.configure(inputAudioFormat)
@@ -86,51 +109,66 @@ class DynamicChannelMixingAudioProcessor(
 }
 
 /**
- * An [AudioProcessor] that dynamically updates [SonicAudioProcessor]'s output sample rate
- * when ExoPlayer configures its AudioSink, enabling dynamic software resampling.
+ * Dynamically updates SonicAudioProcessor output sample rate.
  */
 @OptIn(UnstableApi::class)
 class DynamicResamplingAudioProcessor(
     private val targetSampleRateProvider: () -> Int?,
-    private val sonic: SonicAudioProcessor = SonicAudioProcessor()
+    private val sonic: SonicAudioProcessor =
+        SonicAudioProcessor()
 ) : AudioProcessor by sonic {
 
     override fun configure(
         inputAudioFormat: AudioProcessor.AudioFormat
     ): AudioProcessor.AudioFormat {
+
         val targetRate = targetSampleRateProvider()
-        if (targetRate != null && targetRate > 0 && targetRate != inputAudioFormat.sampleRate) {
+
+        if (
+            targetRate != null &&
+            targetRate > 0 &&
+            targetRate != inputAudioFormat.sampleRate
+        ) {
             Log.i(
                 "DynamicResampler",
-                "Configuring Sonic audio resampler: input=${inputAudioFormat.sampleRate}Hz -> target=${targetRate}Hz"
+                "Resampling: ${inputAudioFormat.sampleRate}Hz -> ${targetRate}Hz"
             )
+
             sonic.setOutputSampleRateHz(targetRate)
+
         } else {
             Log.d(
                 "DynamicResampler",
-                "Passthrough mode (no resampling required for ${inputAudioFormat.sampleRate}Hz)"
+                "Passthrough: ${inputAudioFormat.sampleRate}Hz"
             )
-            sonic.setOutputSampleRateHz(androidx.media3.common.Format.NO_VALUE)
+
+            sonic.setOutputSampleRateHz(
+                androidx.media3.common.Format.NO_VALUE
+            )
         }
+
         return sonic.configure(inputAudioFormat)
     }
 }
 
 /**
- * A custom RenderersFactory that injects a pre-configured AudioTrack into ExoPlayer.
+ * Custom RenderersFactory for virtual microphone audio injection.
  */
 @OptIn(UnstableApi::class)
 class AudioTrackRenderersFactory(
     context: Context,
-    private val targetFormatProvider: () -> android.media.AudioFormat? = { null },
-    private val shouldDiscardAudioProvider: () -> Boolean = { false },
+    private val targetFormatProvider:
+        () -> android.media.AudioFormat? = { null },
+    private val shouldDiscardAudioProvider:
+        () -> Boolean = { false },
     private val trackProvider: () -> AudioTrack?
 ) : DefaultRenderersFactory(context) {
 
     internal fun provideAudioTrack(): AudioTrack {
         return trackProvider()
             ?: throw IllegalStateException(
-                "Failed to create virtual microphone injection AudioTrack. Local speaker fallback is prohibited."
+                "Failed to create virtual microphone injection AudioTrack. " +
+                    "Local speaker fallback is prohibited."
             )
     }
 
@@ -139,67 +177,92 @@ class AudioTrackRenderersFactory(
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean
     ): AudioSink {
+
         val discardingProcessor = DiscardingAudioProcessor(
             shouldDiscardProvider = shouldDiscardAudioProvider
         )
+
         val channelMixer = DynamicChannelMixingAudioProcessor(
-            targetChannelCountProvider = { targetFormatProvider()?.channelCount }
+            targetChannelCountProvider = {
+                targetFormatProvider()?.channelCount
+            }
         )
+
         val dynamicResampler = DynamicResamplingAudioProcessor(
-            targetSampleRateProvider = { targetFormatProvider()?.sampleRate }
+            targetSampleRateProvider = {
+                targetFormatProvider()?.sampleRate
+            }
         )
 
-val customProvider = DefaultAudioSink.AudioTrackProvider {
-    audioTrackConfig, audioAttributes, audioSessionId ->
+        // Media3 1.5.1 AudioTrackProvider uses three parameters.
+        val customProvider =
+            DefaultAudioSink.AudioTrackProvider {
+                audioTrackConfig,
+                media3AudioAttributes,
+                audioSessionId ->
 
-    if (shouldDiscardAudioProvider()) {
-        createSilentClockTrack(
-            audioTrackConfig,
-            audioAttributes,
-            audioSessionId
-        )
-    } else {
-        provideAudioTrack()
-    }
-}
+                if (shouldDiscardAudioProvider()) {
+
+                    createSilentClockTrack(
+                        audioTrackConfig,
+                        media3AudioAttributes.platformAudioAttributes,
+                        audioSessionId
+                    )
+
+                } else {
+                    provideAudioTrack()
+                }
+            }
 
         return DefaultAudioSink.Builder(context)
             .setAudioTrackProvider(customProvider)
-            .setAudioProcessors(arrayOf(discardingProcessor, channelMixer, dynamicResampler))
+            .setAudioProcessors(
+                arrayOf(
+                    discardingProcessor,
+                    channelMixer,
+                    dynamicResampler
+                )
+            )
             .build()
     }
 
-private fun createSilentClockTrack(
-    audioTrackConfig: AudioSink.AudioTrackConfig,
-    audioAttributes: AudioAttributes,
-    audioSessionId: Int
-): AudioTrack {
-    val audioFormat = AudioFormat.Builder()
-        .setSampleRate(audioTrackConfig.sampleRate)
-        .setChannelMask(audioTrackConfig.channelConfig)
-        .setEncoding(audioTrackConfig.encoding)
-        .build()
+    /**
+     * Creates a silent AudioTrack for App capture clock.
+     */
+    private fun createSilentClockTrack(
+        audioTrackConfig: AudioSink.AudioTrackConfig,
+        audioAttributes: AudioAttributes,
+        audioSessionId: Int
+    ): AudioTrack {
 
-    val builder = AudioTrack.Builder()
-        .setAudioAttributes(audioAttributes)
-        .setAudioFormat(audioFormat)
-        .setBufferSizeInBytes(
-            audioTrackConfig.bufferSize.coerceAtLeast(1)
-        )
-        .setTransferMode(AudioTrack.MODE_STREAM)
+        val audioFormat = AudioFormat.Builder()
+            .setSampleRate(audioTrackConfig.sampleRate)
+            .setChannelMask(audioTrackConfig.channelConfig)
+            .setEncoding(audioTrackConfig.encoding)
+            .build()
 
-    if (audioSessionId > 0) {
-        builder.setSessionId(audioSessionId)
+        val builder = AudioTrack.Builder()
+            .setAudioAttributes(audioAttributes)
+            .setAudioFormat(audioFormat)
+            .setBufferSizeInBytes(
+                audioTrackConfig.bufferSize.coerceAtLeast(1)
+            )
+            .setTransferMode(AudioTrack.MODE_STREAM)
+
+        if (audioSessionId > 0) {
+            builder.setSessionId(audioSessionId)
+        }
+
+        val track = builder.build()
+
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            track.release()
+
+            throw IllegalStateException(
+                "Failed to create ExoPlayer silent clock AudioTrack"
+            )
+        }
+
+        return track
     }
-
-    val track = builder.build()
-
-    if (track.state != AudioTrack.STATE_INITIALIZED) {
-        track.release()
-        throw IllegalStateException(
-            "Failed to create ExoPlayer silent clock AudioTrack"
-        )
-    }
-
-    return track
 }
