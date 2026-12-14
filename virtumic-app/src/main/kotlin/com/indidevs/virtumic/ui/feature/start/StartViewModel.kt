@@ -222,6 +222,10 @@ class StartViewModel(
                         }
                     }
                 )
+                // Keep the job reachable before prepare() can emit an asynchronous
+                // player error, so the error handler can release its MediaController.
+                currentStreamingJob = jobInstance
+
                 // In soundboard mode the user starts individual sounds with their buttons.
                 jobInstance.start(
                     playAutomatically = if (isSoundboard) {
@@ -230,7 +234,6 @@ class StartViewModel(
                         currentState.isAutoStartEnabled
                     }
                 )
-                currentStreamingJob = jobInstance
                 _uiState.update { it.setStreaming(enabled = true) }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start streaming", e)
@@ -244,6 +247,7 @@ class StartViewModel(
     }
 
     private fun handleStreamingError(toastText: String, summary: String, error: Throwable) {
+        Log.e(TAG, "Streaming failure details", error)
         stopStreaming()
         Toast.makeText(
             appContainer.context,
@@ -254,10 +258,24 @@ class StartViewModel(
             it.withPlaybackError(
                 PlaybackError(
                     summary = summary,
-                    technicalDetails = error.message ?: error.toString()
+                    technicalDetails = describeErrorChain(error)
                 )
             )
         }
+    }
+
+
+    private fun describeErrorChain(error: Throwable): String {
+        val details = mutableListOf<String>()
+        val seen = mutableSetOf<Throwable>()
+        var current: Throwable? = error
+        while (current != null && seen.add(current) && details.size < 8) {
+            val message = current.message?.takeIf { it.isNotBlank() } ?: "(no message)"
+            val prefix = if (details.isEmpty()) "" else "Caused by: "
+            details += "$prefix${current.javaClass.name}: $message"
+            current = current.cause
+        }
+        return details.joinToString("\n")
     }
 
     fun dismissError() {
