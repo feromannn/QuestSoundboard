@@ -205,7 +205,7 @@ class AudioTrackRenderersFactory(
 
                     createSilentClockTrack(
                         audioTrackConfig,
-                        media3AudioAttributes.platformAudioAttributes,
+                      media3AudioAttributes.audioAttributesV21.audioAttributes,
                         audioSessionId
                     )
 
