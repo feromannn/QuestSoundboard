@@ -1,5 +1,6 @@
 package com.indidevs.virtumic.ui.feature.start
 
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.indidevs.android.privilegehub.PrivilegeProvider
 import com.indidevs.virtumic.domain.model.AppSourceInfo
@@ -18,6 +19,8 @@ data class PlaybackError(
 @Immutable
 data class StartUiState(
     val fileInfo: FileSourceInfo? = null,
+    val soundboardFiles: List<FileSourceInfo> = emptyList(),
+    val playingSoundUri: Uri? = null,
     val appInfo: AppSourceInfo? = null,
     val availableApps: List<AppItem> = emptyList(),
     val isLoadingApps: Boolean = false,
@@ -47,19 +50,37 @@ data class StartUiState(
         if (isStreaming) this else copy(selectedSourceType = type)
 
     fun setStreaming(enabled: Boolean): StartUiState =
-        if (enabled && !canToggleStreaming) this else copy(isStreaming = enabled)
+        if (enabled && !canToggleStreaming) {
+            this
+        } else {
+            copy(
+                isStreaming = enabled,
+                playingSoundUri = if (enabled) playingSoundUri else null
+            )
+        }
 
     fun clearSource(): StartUiState = if (isStreaming) {
         this
     } else {
         when (selectedSourceType) {
-            SourceType.FILE -> copy(fileInfo = null)
+            SourceType.FILE -> copy(
+                fileInfo = null,
+                soundboardFiles = emptyList(),
+                playingSoundUri = null
+            )
             SourceType.APP -> copy(appInfo = null)
             else -> this
         }
     }
 
     fun withFileInfo(info: FileSourceInfo?): StartUiState = copy(fileInfo = info)
+
+    fun withSoundboardFiles(files: List<FileSourceInfo>): StartUiState = copy(
+        soundboardFiles = files,
+        fileInfo = files.firstOrNull(),
+        playingSoundUri = playingSoundUri?.takeIf { uri -> files.any { it.uri == uri } }
+    )
+
     fun withAppInfo(info: AppSourceInfo?): StartUiState = copy(appInfo = info)
     fun withAvailableApps(apps: List<AppItem>): StartUiState = copy(availableApps = apps)
     fun withAutoStartEnabled(enabled: Boolean): StartUiState = copy(isAutoStartEnabled = enabled)

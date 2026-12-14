@@ -90,6 +90,54 @@ class StreamingJob(
         }
     }
 
+    /**
+     * Plays one soundboard item through the already-connected MediaController.
+     *
+     * Soundboard items always use the preferred microphone format so changing sounds
+     * does not normally require the virtual microphone handle to be redeployed.
+     */
+    fun playFile(info: FileSourceInfo) {
+        val controller = mediaController
+            ?: throw IllegalStateException("MediaController is not connected")
+
+        val micFormat = preferredFormat()
+        val titleText = NotificationFormatter.formatTitle(
+            notificationConfig.fileTitle,
+            info,
+            null,
+            micFormat,
+            notificationConfig.fileArtist
+        )
+        val artistText = NotificationFormatter.formatArtist(
+            notificationConfig.fileArtist,
+            info,
+            null,
+            micFormat,
+            notificationConfig.fileTitle
+        )
+
+        controller.setMediaItem(
+            buildItem(
+                uri = info.uri,
+                title = titleText,
+                artist = artistText,
+                micFormat = micFormat
+            )
+        )
+        controller.prepare()
+        controller.play()
+    }
+
+    /**
+     * Stops the current sound without stopping or releasing the microphone session.
+     */
+    fun stopPlayback() {
+        mediaController?.let { controller ->
+            controller.pause()
+            controller.seekTo(0L)
+        }
+    }
+
     private fun preferredFormat(): AudioFormat = AudioFormat.Builder()
         .setSampleRate(preferredSampleRate)
         .setChannelMask(preferredChannelMask)

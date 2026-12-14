@@ -16,6 +16,7 @@ import com.indidevs.virtumic.domain.repository.NotifLineConfig
 import com.indidevs.virtumic.domain.repository.NotifSeparator
 import com.indidevs.virtumic.domain.repository.NotificationCustomizationConfig
 import com.indidevs.virtumic.domain.repository.SettingsRepository
+import org.json.JSONArray
 
 class DefaultSettingsRepository(private val context: Context) : SettingsRepository {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -25,6 +26,7 @@ class DefaultSettingsRepository(private val context: Context) : SettingsReposito
 
         private const val KEY_SOURCE_TYPE = "selected_source_type"
         private const val KEY_FILE_URI = "selected_file_uri"
+        private const val KEY_SOUNDBOARD_URIS = "soundboard_uris"
         private const val KEY_APP_NAME = "selected_app_name"
         private const val KEY_APP_PACKAGE = "selected_app_package"
         private const val KEY_PRIVILEGE_MODE = "privilege_mode"
@@ -75,6 +77,27 @@ class DefaultSettingsRepository(private val context: Context) : SettingsReposito
 
     override fun setSelectedFileUri(uri: Uri?) {
         prefs.edit { putString(KEY_FILE_URI, uri?.toString()) }
+    }
+
+    override fun getSoundboardUris(): List<Uri> {
+        val serialized = prefs.getString(KEY_SOUNDBOARD_URIS, null) ?: return emptyList()
+        return try {
+            val json = JSONArray(serialized)
+            buildList {
+                for (index in 0 until json.length()) {
+                    val value = json.optString(index)
+                    if (value.isNotBlank()) add(value.toUri())
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override fun setSoundboardUris(uris: List<Uri>) {
+        val json = JSONArray()
+        uris.distinct().forEach { json.put(it.toString()) }
+        prefs.edit { putString(KEY_SOUNDBOARD_URIS, json.toString()) }
     }
 
     override fun getSelectedAppInfo(): AppSourceInfo? {

@@ -51,7 +51,7 @@
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="com.indidevs.virtumic.shizuku"
+            android:authorities="com.indidevs.questsoundboard.shizuku"
             android:multiprocess="false"
             android:enabled="true"
             android:exported="true"
@@ -65,7 +65,7 @@
 
     <instrumentation
         android:name="com.indidevs.android.shellom.ShellRunner"
-        android:targetPackage="com.indidevs.virtumic"
+        android:targetPackage="com.indidevs.questsoundboard"
         android:label="VirtuMic Shell Runner" />
 
 </manifest>

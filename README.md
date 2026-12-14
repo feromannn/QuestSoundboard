@@ -32,6 +32,7 @@ as a live microphone feed.
 
 ### Audio
 - 🎵📁 Stream audio files — ✅
+- 🔊 Multi-file soundboard with per-sound play/stop buttons — added in this fork
 - 📱 Capture and stream apps' audio — ✅
 - 📞 Call module — ❌ ⏰ (Planned)
 
@@ -55,6 +56,19 @@ as a live microphone feed.
 > Just one app on the system can run an instrumentation test,
 > so make sure there is no interference from third-party ADB/Shellom! instrumentation
 > apps or manual tests in case you use them.
+
+
+
+## QuestSoundboard fork
+
+This fork adds a local multi-file soundboard to the FILE source:
+
+1. Choose **File** on the start screen and press **Add sounds**.
+2. Select one or more audio documents (for example MP3 or WAV files).
+3. Enable the virtual microphone.
+4. Press **Play** beside a sound. Press **Stop** to pause that sound without closing the microphone session.
+
+The selected document URIs are saved locally in app preferences. Audio files are not copied into this repository or embedded in the APK. The app needs persistent read access to the documents you select.
 
 ## How it Works
 
@@ -159,6 +173,17 @@ Ensure the released assets come from the official developer and haven't been cor
   *(If successful, `sha256sum` prints `virtumic-full.apk: OK` or similar, confirming the asset matches the verified checksums).*
 
 </details>
+
+## Building the Quest APK from GitHub Actions
+
+This fork includes a GitHub Actions workflow at `.github/workflows/build-apk.yml`.
+After the source changes are committed to the repository's `main` branch, open the
+**Actions** tab and select **Build QuestSoundboard APK**. When the run succeeds,
+download the `QuestSoundboard-arm64-apk` artifact. It is built for ARM64 devices
+such as Meta Quest 3.
+
+The workflow uses the Bazel version pinned in `.bazelversion`, Java 17, and the
+Android NDK version pinned in `ci/build-mise.toml`.
 
 ## Contributing & Support
 

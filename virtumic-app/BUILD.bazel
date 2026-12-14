@@ -83,7 +83,7 @@ android_binary(
     manifest_values = {
         "minSdkVersion": "31",
         "targetSdkVersion": "37",
-        "applicationId": "com.indidevs.virtumic",
+        "applicationId": "com.indidevs.questsoundboard",
     },
 )
 

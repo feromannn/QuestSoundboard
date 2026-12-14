@@ -1,6 +1,7 @@
 package com.indidevs.virtumic.ui.feature.start
 
 import android.content.res.Configuration
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -8,17 +9,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +48,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -44,6 +56,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.indidevs.virtumic.domain.model.AudioSource
+import com.indidevs.virtumic.domain.model.FileSourceInfo
 import com.indidevs.virtumic.domain.model.SourceType
 import com.indidevs.virtumic.domain.model.StreamingPrivilege
 import com.indidevs.virtumic.ui.component.AppPicker
@@ -86,27 +99,28 @@ fun StartScreen(
     var showAppPicker by rememberSaveable { mutableStateOf(value = false) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let { viewModel.onFileSelected(it) }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        viewModel.onFilesSelected(uris)
     }
 
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    val onSelectClick = {
-        if (uiState.selectedSourceType == SourceType.FILE) {
-            filePickerLauncher.launch(arrayOf("audio/*"))
-        } else {
-            viewModel.loadApps()
-            showAppPicker = true
-        }
+    val onAddSoundsClick = {
+        filePickerLauncher.launch(arrayOf("audio/*"))
+    }
+    val onSelectAppClick = {
+        viewModel.loadApps()
+        showAppPicker = true
     }
 
     StartScreenContent(
         isLandscape = isLandscape,
         audioSourceSpecs = audioSourceSpecs,
         selectedSourceType = uiState.selectedSourceType,
+        soundboardFiles = uiState.soundboardFiles,
+        playingSoundUri = uiState.playingSoundUri,
         isStreaming = uiState.isStreaming,
         canEnable = uiState.canToggleStreaming,
         isAutoStartEnabled = uiState.isAutoStartEnabled,
@@ -114,11 +128,15 @@ fun StartScreen(
         activeSource = uiState.activeSource,
         columns = columns,
         onSourceTypeSelect = viewModel::setSourceType,
-        onSelectClick = onSelectClick,
+        onAddSoundsClick = onAddSoundsClick,
+        onSelectAppClick = onSelectAppClick,
         onClearClick = viewModel::clearSelectedSource,
         onToggleStreaming = viewModel::toggleStreaming,
         onAutoStartToggle = viewModel::setAutoStartEnabled,
         onProvidePrivilegeClick = viewModel::triggerPrivilegeProvision,
+        onPlaySound = viewModel::playSound,
+        onStopSound = viewModel::stopSound,
+        onRemoveSound = viewModel::removeSoundboardFile,
         modifier = modifier
     )
 
@@ -153,6 +171,8 @@ private fun StartScreenContent(
     isLandscape: Boolean,
     audioSourceSpecs: List<SourceSpec>,
     selectedSourceType: SourceType,
+    soundboardFiles: List<FileSourceInfo>,
+    playingSoundUri: Uri?,
     isStreaming: Boolean,
     canEnable: Boolean,
     isAutoStartEnabled: Boolean,
@@ -160,11 +180,15 @@ private fun StartScreenContent(
     activeSource: AudioSource,
     columns: Int,
     onSourceTypeSelect: (SourceType) -> Unit,
-    onSelectClick: () -> Unit,
+    onAddSoundsClick: () -> Unit,
+    onSelectAppClick: () -> Unit,
     onClearClick: () -> Unit,
     onToggleStreaming: (Boolean) -> Unit,
     onAutoStartToggle: (Boolean) -> Unit,
     onProvidePrivilegeClick: () -> Unit,
+    onPlaySound: (FileSourceInfo) -> Unit,
+    onStopSound: () -> Unit,
+    onRemoveSound: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val spacing = MaterialTheme.spacing.medium
@@ -176,124 +200,229 @@ private fun StartScreenContent(
             end = MaterialTheme.spacing.large,
             bottom = MaterialTheme.spacing.large
         )
+        .verticalScroll(rememberScrollState())
 
-    val indicators = @Composable {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.Start)
-        ) {
-            StateIndicator(
-                label = "Privilege Host",
-                color = when (privilegeStatus) {
-                    StreamingPrivilege.READY -> Color.Green
-                    StreamingPrivilege.STARTING -> Color.Yellow
-                    else -> Color.Red
-                }
+    Column(
+        modifier = contentModifier,
+        verticalArrangement = Arrangement.spacedBy(spacing)
+    ) {
+        StateIndicator(
+            label = "Privilege Host",
+            color = when (privilegeStatus) {
+                StreamingPrivilege.READY -> Color.Green
+                StreamingPrivilege.STARTING -> Color.Yellow
+                else -> Color.Red
+            }
+        )
+
+        SourceGrid(
+            audioSourceSpecs = audioSourceSpecs,
+            selectedSourceType = selectedSourceType,
+            isStreaming = isStreaming,
+            columns = columns,
+            onSourceTypeSelect = onSourceTypeSelect,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (selectedSourceType == SourceType.FILE) {
+            SoundboardPanel(
+                files = soundboardFiles,
+                playingSoundUri = playingSoundUri,
+                isStreaming = isStreaming,
+                onAddSoundsClick = onAddSoundsClick,
+                onPlaySound = onPlaySound,
+                onStopSound = onStopSound,
+                onRemoveSound = onRemoveSound,
+                onClearClick = onClearClick,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            SourceSelector(
+                activeSource = activeSource,
+                enabled = !isStreaming,
+                onSelectClick = onSelectAppClick,
+                onClearClick = onClearClick,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OptionToggleCard(
+                label = "Play right away",
+                checked = isAutoStartEnabled,
+                onCheckedChange = onAutoStartToggle,
+                enabled = !isStreaming,
+                modifier = Modifier.fillMaxWidth()
             )
         }
-    }
 
-    if (isLandscape) {
-        Row(
-            modifier = contentModifier,
-            horizontalArrangement = Arrangement.spacedBy(spacing)
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceBetween
+        if (privilegeStatus != StreamingPrivilege.NOT_READY) {
+            EnableStreamingToggle(
+                isStreamingActive = isStreaming,
+                isInteractive = canEnable,
+                onToggle = onToggleStreaming,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            Button(
+                onClick = onProvidePrivilegeClick,
+                enabled = true,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                indicators()
-                Spacer(modifier = Modifier.weight(1f))
-                SourceGrid(
-                    audioSourceSpecs = audioSourceSpecs,
-                    selectedSourceType = selectedSourceType,
-                    isStreaming = isStreaming,
-                    columns = columns,
-                    onSourceTypeSelect = onSourceTypeSelect,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.weight(1f))
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(spacing)
-            ) {
-                SourceSelector(
-                    activeSource = activeSource,
-                    enabled = !isStreaming,
-                    onSelectClick = onSelectClick,
-                    onClearClick = onClearClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
-                OptionToggleCard(
-                    label = "Play right away",
-                    checked = isAutoStartEnabled,
-                    onCheckedChange = onAutoStartToggle,
-                    enabled = !isStreaming,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                val showToggle = privilegeStatus != StreamingPrivilege.NOT_READY
-
-                if (showToggle) {
-                    EnableStreamingToggle(
-                        isStreamingActive = isStreaming,
-                        isInteractive = canEnable,
-                        onToggle = onToggleStreaming,
-                        modifier = Modifier.fillMaxWidth()
+                if (privilegeStatus == StreamingPrivilege.STARTING) {
+                    HardwareFrameSpinner(
+                        modifier = Modifier.size(18.dp),
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
-                } else {
-                    Button(
-                        onClick = onProvidePrivilegeClick,
-                        enabled = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Spacer(modifier = Modifier.width(MaterialTheme.spacing.medium))
+                }
+                Text("Provide privilege to stream")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundboardPanel(
+    files: List<FileSourceInfo>,
+    playingSoundUri: Uri?,
+    isStreaming: Boolean,
+    onAddSoundsClick: () -> Unit,
+    onPlaySound: (FileSourceInfo) -> Unit,
+    onStopSound: () -> Unit,
+    onRemoveSound: (Uri) -> Unit,
+    onClearClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Soundboard",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = "${files.size} sound${if (files.size == 1) "" else "s"} added",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(onClick = onAddSoundsClick) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Add sounds")
+            }
+        }
+
+        if (files.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Text(
+                    text = "Add MP3 or WAV files. Start the microphone, " +
+                        "then press Play on a sound.",
+                    modifier = Modifier.padding(MaterialTheme.spacing.medium),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        } else {
+            files.forEach { info ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(MaterialTheme.spacing.small),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)
                     ) {
-                        if (privilegeStatus == StreamingPrivilege.STARTING) {
-                            HardwareFrameSpinner(
-                                modifier = Modifier.size(18.dp),
-                                color = MaterialTheme.colorScheme.onPrimary
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = info.title?.takeIf { it.isNotBlank() } ?: info.fileName,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.width(MaterialTheme.spacing.medium))
+                            Text(
+                                text = "${info.formattedDuration} • ${info.format}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Text("Provide privilege to stream")
+
+                        IconButton(
+                            onClick = { onRemoveSound(info.uri) },
+                            enabled = !isStreaming
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Remove sound"
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                if (playingSoundUri == info.uri) {
+                                    onStopSound()
+                                } else {
+                                    onPlaySound(info)
+                                }
+                            },
+                            enabled = isStreaming
+                        ) {
+                            Icon(
+                                imageVector = if (playingSoundUri == info.uri) {
+                                    Icons.Default.Stop
+                                } else {
+                                    Icons.Default.PlayArrow
+                                },
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (playingSoundUri == info.uri) "Stop" else "Play")
+                        }
                     }
                 }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                OutlinedButton(
+                    onClick = onClearClick,
+                    enabled = !isStreaming
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Clear all")
+                }
+            }
         }
-    } else {
-        Column(
-            modifier = contentModifier
-        ) {
-            indicators()
-            Spacer(modifier = Modifier.weight(1f))
-            SourceGrid(
-                audioSourceSpecs = audioSourceSpecs,
-                selectedSourceType = selectedSourceType,
-                isStreaming = isStreaming,
-                columns = columns,
-                onSourceTypeSelect = onSourceTypeSelect,
-                modifier = Modifier.fillMaxWidth()
+
+        if (!isStreaming) {
+            Text(
+                text = "Enable the microphone below to use the sound buttons.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.size(spacing))
-            ActionControls(
-                activeSource = activeSource,
-                isStreaming = isStreaming,
-                canEnable = canEnable,
-                isAutoStartEnabled = isAutoStartEnabled,
-                onAutoStartToggle = onAutoStartToggle,
-                privilegeStatus = privilegeStatus,
-                onSelectClick = onSelectClick,
-                onClearClick = onClearClick,
-                onToggleStreaming = onToggleStreaming,
-                onProvidePrivilegeClick = onProvidePrivilegeClick,
-                modifier = Modifier.fillMaxWidth()
+        } else {
+            Text(
+                text = "Microphone session is active. Sounds play through the selected " +
+                    "virtual mic.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -348,69 +477,6 @@ private fun SourceGrid(
                 repeat(columns - rowSpecs.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActionControls(
-    activeSource: AudioSource,
-    isStreaming: Boolean,
-    canEnable: Boolean,
-    isAutoStartEnabled: Boolean,
-    onAutoStartToggle: (Boolean) -> Unit,
-    privilegeStatus: StreamingPrivilege,
-    onSelectClick: () -> Unit,
-    onClearClick: () -> Unit,
-    onToggleStreaming: (Boolean) -> Unit,
-    onProvidePrivilegeClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val spacing = MaterialTheme.spacing.medium
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(spacing)
-    ) {
-        SourceSelector(
-            activeSource = activeSource,
-            enabled = !isStreaming,
-            onSelectClick = onSelectClick,
-            onClearClick = onClearClick,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OptionToggleCard(
-            label = "Play right away",
-            checked = isAutoStartEnabled,
-            onCheckedChange = onAutoStartToggle,
-            enabled = !isStreaming,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        val showToggle = privilegeStatus != StreamingPrivilege.NOT_READY
-
-        if (showToggle) {
-            EnableStreamingToggle(
-                isStreamingActive = isStreaming,
-                isInteractive = canEnable,
-                onToggle = onToggleStreaming,
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else {
-            Button(
-                onClick = onProvidePrivilegeClick,
-                enabled = true,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (privilegeStatus == StreamingPrivilege.STARTING) {
-                    HardwareFrameSpinner(
-                        modifier = Modifier.size(18.dp),
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.width(MaterialTheme.spacing.medium))
-                }
-                Text("Provide privilege to stream")
             }
         }
     }

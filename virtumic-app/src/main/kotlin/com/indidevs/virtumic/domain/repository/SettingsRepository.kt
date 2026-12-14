@@ -97,6 +97,12 @@ interface SettingsRepository {
     fun getSelectedFileUri(): Uri?
     fun setSelectedFileUri(uri: Uri?)
 
+    /** Returns the persisted soundboard audio document URIs, in display order. */
+    fun getSoundboardUris(): List<Uri>
+
+    /** Persists the soundboard audio document URIs, in display order. */
+    fun setSoundboardUris(uris: List<Uri>)
+
     fun getSelectedAppInfo(): AppSourceInfo?
     fun setSelectedAppInfo(info: AppSourceInfo?)
 

@@ -19,6 +19,7 @@ import com.indidevs.virtumic.data.repository.DefaultAppRepository
 import com.indidevs.virtumic.data.repository.DefaultAudioMetadataRepository
 import com.indidevs.virtumic.data.repository.DefaultSettingsRepository
 import com.indidevs.virtumic.dependencies.VMicAppContainer
+import com.indidevs.virtumic.domain.model.FileSourceInfo
 import com.indidevs.virtumic.domain.model.SourceType
 import com.indidevs.virtumic.domain.model.StreamingPrivilege
 import com.indidevs.virtumic.domain.repository.AppRepository
@@ -129,13 +130,17 @@ class StartViewModel(
                 ).withAutoStartEnabled(settingsRepository.isAutoStartEnabled())
             }
 
-            val savedFileUri = settingsRepository.getSelectedFileUri()
-            savedFileUri?.let { uri ->
-                viewModelScope.launch {
-                    val info = audioMetadataRepository.getFileSourceInfo(uri)
-                    _uiState.update { it.withFileInfo(info) }
-                }
+            // Restore the soundboard library. Older installs only have one selected file URI,
+            // so migrate that URI into the new list when no soundboard list exists yet.
+            val savedUris = settingsRepository.getSoundboardUris().ifEmpty {
+                listOfNotNull(settingsRepository.getSelectedFileUri())
             }
+            val restoredFiles = savedUris.mapNotNull { uri ->
+                audioMetadataRepository.getFileSourceInfo(uri)
+            }
+            settingsRepository.setSoundboardUris(restoredFiles.map { it.uri })
+            settingsRepository.setSelectedFileUri(restoredFiles.firstOrNull()?.uri)
+            _uiState.update { it.withSoundboardFiles(restoredFiles) }
 
             val savedAppInfo = settingsRepository.getSelectedAppInfo()
             savedAppInfo?.let { info ->
@@ -170,9 +175,21 @@ class StartViewModel(
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
             try {
-                val source = uiState.value.activeSource
-                val isMatchSampleRateEnabled = settingsRepository.isMatchSampleRateEnabled()
-                val isMatchChannelsEnabled = settingsRepository.isMatchChannelsEnabled()
+                val currentState = uiState.value
+                val isSoundboard = currentState.selectedSourceType == SourceType.FILE
+                val source = currentState.activeSource
+                // Every soundboard item uses the same preferred output format. This keeps the
+                // virtual microphone mission stable while the user changes sound buttons.
+                val isMatchSampleRateEnabled = if (isSoundboard) {
+                    false
+                } else {
+                    settingsRepository.isMatchSampleRateEnabled()
+                }
+                val isMatchChannelsEnabled = if (isSoundboard) {
+                    false
+                } else {
+                    settingsRepository.isMatchChannelsEnabled()
+                }
                 val preferred = settingsRepository.getPreferredFormat()
                 val notifConfig = settingsRepository.getNotificationCustomization()
                 val jobInstance = StreamingJob(
@@ -192,15 +209,27 @@ class StartViewModel(
                         )
                     },
                     onJobCompleted = {
-                        stopStreaming()
-                        Toast.makeText(
-                            appContainer.context,
-                            "VirtuMic: Streaming completed",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        if (isSoundboard) {
+                            // A sound ending must not tear down the microphone session.
+                            _uiState.update { it.copy(playingSoundUri = null) }
+                        } else {
+                            stopStreaming()
+                            Toast.makeText(
+                                appContainer.context,
+                                "VirtuMic: Streaming completed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 )
-                jobInstance.start(playAutomatically = uiState.value.isAutoStartEnabled)
+                // In soundboard mode the user starts individual sounds with their buttons.
+                jobInstance.start(
+                    playAutomatically = if (isSoundboard) {
+                        false
+                    } else {
+                        currentState.isAutoStartEnabled
+                    }
+                )
                 currentStreamingJob = jobInstance
                 _uiState.update { it.setStreaming(enabled = true) }
             } catch (e: Exception) {
@@ -240,7 +269,7 @@ class StartViewModel(
         viewModelScope.launch {
             currentStreamingJob?.stop()
             currentStreamingJob = null
-            _uiState.update { it.setStreaming(false) }
+            _uiState.update { it.setStreaming(false).copy(playingSoundUri = null) }
         }
     }
 
@@ -253,14 +282,90 @@ class StartViewModel(
     }
 
     fun onFileSelected(uri: Uri) {
-        viewModelScope.launch {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            appContainer.context.contentResolver.takePersistableUriPermission(uri, flags)
+        onFilesSelected(listOf(uri))
+    }
 
-            val info = audioMetadataRepository.getFileSourceInfo(uri)
-            _uiState.update { it.withFileInfo(info) }
-            settingsRepository.setSelectedFileUri(uri)
+    fun onFilesSelected(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+
+        viewModelScope.launch {
+            val currentFiles = uiState.value.soundboardFiles
+            val knownUris = currentFiles.map { it.uri }.toMutableSet()
+            val addedFiles = mutableListOf<FileSourceInfo>()
+
+            uris.forEach { uri ->
+                if (knownUris.add(uri)) {
+                    try {
+                        appContainer.context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (e: SecurityException) {
+                        Log.w(TAG, "Could not persist read permission for $uri", e)
+                    }
+
+                    audioMetadataRepository.getFileSourceInfo(uri)?.let { info ->
+                        addedFiles.add(info)
+                    }
+                }
+            }
+
+            val updatedFiles = currentFiles + addedFiles
+            settingsRepository.setSoundboardUris(updatedFiles.map { it.uri })
+            settingsRepository.setSelectedFileUri(updatedFiles.firstOrNull()?.uri)
+            _uiState.update { it.withSoundboardFiles(updatedFiles) }
         }
+    }
+
+    fun playSound(info: FileSourceInfo) {
+        if (!uiState.value.isStreaming) {
+            Toast.makeText(
+                appContainer.context,
+                "Start the microphone before playing a sound",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        try {
+            val job = currentStreamingJob
+                ?: throw IllegalStateException("The microphone session is not connected")
+            job.playFile(info)
+            _uiState.update { it.copy(playingSoundUri = info.uri) }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to play soundboard item", e)
+            handleStreamingError(
+                toastText = "Playback failed",
+                summary = "Could not play the selected sound.",
+                error = e
+            )
+        }
+    }
+
+    fun stopSound() {
+        try {
+            currentStreamingJob?.stopPlayback()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to stop current sound", e)
+        }
+        _uiState.update { it.copy(playingSoundUri = null) }
+    }
+
+    fun removeSoundboardFile(uri: Uri) {
+        if (uiState.value.isStreaming) return
+
+        val updatedFiles = uiState.value.soundboardFiles.filterNot { it.uri == uri }
+        try {
+            appContainer.context.contentResolver.releasePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            // The permission may already have been revoked by the document provider.
+        }
+        settingsRepository.setSoundboardUris(updatedFiles.map { it.uri })
+        settingsRepository.setSelectedFileUri(updatedFiles.firstOrNull()?.uri)
+        _uiState.update { it.withSoundboardFiles(updatedFiles) }
     }
 
     fun onAppSelected(app: AppItem) {
@@ -272,13 +377,29 @@ class StartViewModel(
     }
 
     fun clearSelectedSource() {
-        _uiState.update { it.clearSource() }
-        viewModelScope.launch {
-            when (uiState.value.selectedSourceType) {
-                SourceType.FILE -> settingsRepository.setSelectedFileUri(null)
-                SourceType.APP -> settingsRepository.setSelectedAppInfo(null)
-                else -> {}
+        if (uiState.value.isStreaming) return
+
+        when (uiState.value.selectedSourceType) {
+            SourceType.FILE -> {
+                uiState.value.soundboardFiles.forEach { file ->
+                    try {
+                        appContainer.context.contentResolver.releasePersistableUriPermission(
+                            file.uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: SecurityException) {
+                        // Ignore stale document permissions.
+                    }
+                }
+                settingsRepository.setSoundboardUris(emptyList())
+                settingsRepository.setSelectedFileUri(null)
+                _uiState.update { it.withSoundboardFiles(emptyList()) }
             }
+            SourceType.APP -> {
+                _uiState.update { it.clearSource() }
+                settingsRepository.setSelectedAppInfo(null)
+            }
+            else -> Unit
         }
     }
 
