@@ -149,18 +149,19 @@ class AudioTrackRenderersFactory(
             targetSampleRateProvider = { targetFormatProvider()?.sampleRate }
         )
 
-        val customProvider = DefaultAudioSink.AudioTrackProvider { audioFormat, bufferSize, audioSessionId ->
-            if (shouldDiscardAudioProvider()) {
-                // App capture uses a generated silent MediaSource to keep ExoPlayer's
-                // playback clock alive. It must not request the virtual-mic injection
-                // track (the app's PCM is injected by AudioRecord/AudioTrack patching).
-                // Give ExoPlayer an ordinary silent output track instead of returning
-                // null, which DefaultAudioSink treats as a fatal track-creation error.
-                createSilentClockTrack(audioFormat, bufferSize, audioSessionId)
-            } else {
-                provideAudioTrack()
-            }
-        }
+val customProvider = DefaultAudioSink.AudioTrackProvider {
+    audioTrackConfig, audioAttributes, audioSessionId ->
+
+    if (shouldDiscardAudioProvider()) {
+        createSilentClockTrack(
+            audioTrackConfig,
+            audioAttributes,
+            audioSessionId
+        )
+    } else {
+        provideAudioTrack()
+    }
+}
 
         return DefaultAudioSink.Builder(context)
             .setAudioTrackProvider(customProvider)
@@ -168,29 +169,37 @@ class AudioTrackRenderersFactory(
             .build()
     }
 
-    private fun createSilentClockTrack(
-        audioFormat: AudioFormat,
-        bufferSize: Int,
-        audioSessionId: Int
-    ): AudioTrack {
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        val builder = AudioTrack.Builder()
-            .setAudioAttributes(attributes)
-            .setAudioFormat(audioFormat)
-            .setBufferSizeInBytes(bufferSize.coerceAtLeast(1))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-        if (audioSessionId > 0) {
-            builder.setSessionId(audioSessionId)
-        }
+private fun createSilentClockTrack(
+    audioTrackConfig: AudioSink.AudioTrackConfig,
+    audioAttributes: AudioAttributes,
+    audioSessionId: Int
+): AudioTrack {
+    val audioFormat = AudioFormat.Builder()
+        .setSampleRate(audioTrackConfig.sampleRate)
+        .setChannelMask(audioTrackConfig.channelConfig)
+        .setEncoding(audioTrackConfig.encoding)
+        .build()
 
-        val track = builder.build()
-        if (track.state != AudioTrack.STATE_INITIALIZED) {
-            track.release()
-            throw IllegalStateException("Failed to create ExoPlayer silent clock AudioTrack")
-        }
-        return track
+    val builder = AudioTrack.Builder()
+        .setAudioAttributes(audioAttributes)
+        .setAudioFormat(audioFormat)
+        .setBufferSizeInBytes(
+            audioTrackConfig.bufferSize.coerceAtLeast(1)
+        )
+        .setTransferMode(AudioTrack.MODE_STREAM)
+
+    if (audioSessionId > 0) {
+        builder.setSessionId(audioSessionId)
     }
+
+    val track = builder.build()
+
+    if (track.state != AudioTrack.STATE_INITIALIZED) {
+        track.release()
+        throw IllegalStateException(
+            "Failed to create ExoPlayer silent clock AudioTrack"
+        )
+    }
+
+    return track
 }
