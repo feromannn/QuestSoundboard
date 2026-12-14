@@ -23,13 +23,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      
       - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v4
         with:
-          packages: |
-            platform-tools
-            platforms;android-37
-            ndk;30.0.14904198
+          packages: 'platform-tools platforms;android-37 ndk;30.0.14904198'
 
       - name: Export Android NDK path
         shell: bash
